@@ -5,9 +5,9 @@ dist/
 .env.local
 bin/
 obj/
-uploads/
+/backend/src/Maskhur.Api/uploads/
 .vs/
-build/
+/mobile/build/
 .dart_tool/
 *.user
 appsettings.Development.json
