@@ -1,0 +1,32 @@
+# Render Blueprint: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: maskhur-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: Database__Provider
+        value: Postgres        # use SqlServer if you use Azure SQL
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: Jwt__Key
+        generateValue: true
+      - key: Otp__Pepper
+        generateValue: true
+      - key: Otp__StaticCode
+        value: "123456"
+      - key: Database__AutoMigrate
+        value: "true"
+      - key: Seed__Enabled
+        value: "true"
+      - key: Seed__SuperAdmin__Email
+        sync: false
+      - key: Seed__SuperAdmin__Password
+        sync: false
+      - key: Cors__Origins__0
+        sync: false
+      - key: Cors__Origins__1
+        sync: false

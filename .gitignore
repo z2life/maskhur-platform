@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+bin/
+obj/
+uploads/
+.vs/
+build/
+.dart_tool/
+*.user
+appsettings.Development.json

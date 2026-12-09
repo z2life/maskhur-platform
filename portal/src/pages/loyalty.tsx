@@ -1,0 +1,139 @@
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Plus } from 'lucide-react'
+import { api } from '../lib/api'
+import { Action, Badge, ErrorBox, Field, Form, Modal, Page, Stat, Table, date, num, useData } from '../lib/ui'
+import { can, useBusinesses } from './resources'
+import { ProductList } from './products'
+
+type Tab = 'categories' | 'earn' | 'tiers' | 'products' | 'integrations' | 'points'
+
+/** One card level with its conditions and benefits. Also used on the member page for "where they stand". */
+export function TierCard({ t }: { t: any }) {
+  const cur = t.current, next = t.next
+  return <div className="card pad">
+    <h3>Card level <span className="tier-chip" style={{ background: cur.colorHex }}>{cur.nameEn}</span></h3>
+    {next ? <>
+      <p className="points-note">Next: <b>{next.nameEn}</b> — needs {next.minQualifyingSpend > 0 && <>KWD {num(next.minQualifyingSpend)} spend</>}{next.minQualifyingSpend > 0 && next.minTransactions > 0 && ' and '}{next.minTransactions > 0 && <>{next.minTransactions} purchases</>}{next.qualificationMonths > 0 ? ` within ${next.qualificationMonths} months` : ''}.</p>
+      <div className="progress"><i style={{ width: `${t.progressPercent}%`, background: next.colorHex }} /></div>
+      <p className="points-note">Now: KWD {num(t.qualifyingSpend)} · {t.qualifyingTransactions} purchases ({t.progressPercent}%). Left: KWD {num(t.spendRemaining)} / {t.transactionsRemaining} purchases.</p></>
+      : <p className="points-note">Highest level reached.</p>}
+    {t.history?.length > 0 && <Table columns={[{ key: 'createdAt', label: 'Date', render: r => date(r.createdAt) }, { key: 'fromTier', label: 'From' }, { key: 'toTier', label: 'To' }, { key: 'reason', label: 'Reason' }]} rows={t.history} />}
+  </div>
+}
+
+export function Loyalty() {
+  const [tab, setTab] = useState<Tab>('categories')
+  const q = useData('/admin/loyalty/rules')
+  const manage = can('loyalty.manage')
+  const tabs: [Tab, string][] = [['categories', 'Categories'], ['earn', 'Earn rules'], ['tiers', 'Card levels'], ['products', 'Products'], ['points', 'Points and redeeming']]
+  if (can('integrations.view')) tabs.push(['integrations', 'Odoo and Shopify'])
+  return <Page title="Loyalty rules" hint={manage ? 'Only a Super Admin can change these. Values must be approved by Finance before production use.' : 'View only. A Super Admin changes loyalty rules.'}>
+    <ErrorBox error={q.error} />
+    <div className="sub-tabs">{tabs.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}</div>
+    {tab === 'categories' && <Categories data={q.data} manage={manage} />}
+    {tab === 'earn' && <EarnRules data={q.data} manage={manage} />}
+    {tab === 'tiers' && <Tiers data={q.data} manage={manage} />}
+    {tab === 'products' && <ProductList categories={q.data?.categories ?? []} embedded />}
+    {tab === 'points' && <PointsAndRedeem data={q.data} manage={manage} />}
+    {tab === 'integrations' && <Integrations />}
+  </Page>
+}
+
+// ---------------------------------------------------------------- categories
+function Categories({ data, manage }: { data: any; manage: boolean }) {
+  const qc = useQueryClient(); const [m, setM] = useState<{ row?: any } | null>(null)
+  const fields: Field[] = [{ name: 'code', label: 'Code (e.g. ACCESSORIES)', required: true }, { name: 'nameEn', label: 'Name (English)', required: true }, { name: 'nameAr', label: 'Name (Arabic)', required: true }, { name: 'codePrefixes', label: 'Product codes that start with (one per line or comma separated, e.g. ACC-)', type: 'textarea' }, { name: 'nameKeywords', label: 'Words in the product name (optional, English or Arabic, e.g. case, charger, كفر)', type: 'textarea' }, { name: 'sortOrder', label: 'Order', type: 'number' }, { name: 'isActive', label: 'Active', type: 'checkbox' }]
+  return <div className="card pad"><div className="actions gap"><h3>Product categories</h3>{manage && <button className="primary" onClick={() => setM({})}><Plus size={16} />Create</button>}</div>
+    <p className="points-note">Earn rules are written per category. A product joins a category by its code prefix (for example every code starting ACC- is Accessories), by a word in its name, or by being set by hand in the Products tab. The longest matching prefix wins.</p>
+    <Table rows={data?.categories ?? []} columns={[{ key: 'code', label: 'Code' }, { key: 'nameEn', label: 'Name' }, { key: 'nameAr', label: 'Name (Arabic)' }, { key: 'codePrefixes', label: 'Code starts with', render: r => r.codePrefixes ? <code>{String(r.codePrefixes).split('\n').join(', ')}</code> : '—' }, { key: 'productCount', label: 'Products' }, { key: 'isActive', label: 'Status', render: r => <Badge value={r.isActive} /> }]}
+      actions={manage ? r => <button className="small" onClick={() => setM({ row: r })}>Edit</button> : undefined} />
+    {m && <Modal title="Category" onClose={() => setM(null)}><Form fields={fields} initial={m.row ?? { sortOrder: 10 }} submit="Save" onSubmit={async v => { await api(m.row ? `/admin/loyalty/categories/${m.row.id}` : '/admin/loyalty/categories', { method: m.row ? 'PUT' : 'POST', body: { ...v, sortOrder: v.sortOrder ?? 0 } }); setM(null); qc.invalidateQueries() }} /></Modal>}
+  </div>
+}
+
+// ---------------------------------------------------------------- earn rules
+function EarnRules({ data, manage }: { data: any; manage: boolean }) {
+  const qc = useQueryClient(); const b = useBusinesses(); const [m, setM] = useState<{ row?: any } | null>(null)
+  const cats = (data?.categories ?? []).map((c: any) => ({ value: c.id, label: c.nameEn }))
+  const fields: Field[] = [{ name: 'loyaltyCategoryId', label: 'Category (empty = any product without a category)', type: 'select', options: cats }, { name: 'businessId', label: 'Business (empty = all)', type: 'select', options: b.options }, { name: 'pointsPerCurrencyUnit', label: 'Points per KWD', type: 'number', required: true }, { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true }, { name: 'effectiveTo', label: 'Effective to', type: 'date' }, { name: 'isActive', label: 'Active', type: 'checkbox' }]
+  return <div className="card pad"><div className="actions gap"><h3>Earn rules</h3>{manage && <button className="primary" onClick={() => setM({})}><Plus size={16} />Add earn rule</button>}</div>
+    <p className="points-note">A business rule beats an all-business rule, and a category rule beats the fallback. The member's card level multiplier is added on top.</p>
+    <Table rows={data?.earnRules ?? []} columns={[{ key: 'category', label: 'Category', render: r => r.category ?? 'Any (fallback)' }, { key: 'businessId', label: 'Business', render: r => r.businessId ? b.name(r.businessId) : 'All' }, { key: 'pointsPerCurrencyUnit', label: 'Points per KWD' }, { key: 'effectiveFrom', label: 'From', render: r => date(r.effectiveFrom) }, { key: 'effectiveTo', label: 'To', render: r => date(r.effectiveTo) }, { key: 'isActive', label: 'Status', render: r => <Badge value={r.isActive} /> }]}
+      actions={manage ? r => <button className="small" onClick={() => setM({ row: r })}>Edit</button> : undefined} />
+    {m && <Modal title="Earn rule" onClose={() => setM(null)}><Form fields={fields} initial={m.row ?? { effectiveFrom: new Date().toISOString() }} submit="Save" onSubmit={async v => { await api(m.row ? `/admin/loyalty/earn-rules/${m.row.id}` : '/admin/loyalty/earn-rules', { method: m.row ? 'PUT' : 'POST', body: v }); setM(null); qc.invalidateQueries() }} /></Modal>}
+  </div>
+}
+
+// ---------------------------------------------------------------- card levels
+function Tiers({ data, manage }: { data: any; manage: boolean }) {
+  const qc = useQueryClient(); const [m, setM] = useState<any>(null); const [note, setNote] = useState('')
+  const fields = (rank: number): Field[] => [{ name: 'nameEn', label: 'Name (English)', required: true }, { name: 'nameAr', label: 'Name (Arabic)', required: true }, { name: 'colorHex', label: 'Card colour (#RRGGBB)', required: true },
+    ...(rank > 1 ? [{ name: 'minQualifyingSpend', label: 'Spend needed (KWD)', type: 'number' as const }, { name: 'minTransactions', label: 'Purchases needed', type: 'number' as const }, { name: 'qualificationMonths', label: 'Counted over (months, 0 = since joining)', type: 'number' as const }] : []),
+    { name: 'earnMultiplier', label: 'Points multiplier (1.25 = 25% more)', type: 'number', required: true }, { name: 'redeemBonusPercent', label: 'Extra % of bill payable with points', type: 'number' }, { name: 'upgradeBonusPoints', label: 'Bonus points on reaching this level', type: 'number' },
+    { name: 'benefitsEn', label: 'Benefits shown to members (English, one per line)', type: 'textarea' }, { name: 'benefitsAr', label: 'Benefits (Arabic)', type: 'textarea' }, { name: 'isActive', label: 'Active', type: 'checkbox' }]
+  return <>
+    {note && <div className="alert good" role="status">{note}</div>}
+    <p className="points-note">Members start on Blue and move up automatically, one level at a time, as soon as a purchase makes them meet the next level's condition. They are never moved down.</p>
+    {manage && <div className="actions gap"><Action label="Apply to existing members" done={() => qc.invalidateQueries()} run={async () => { const r: any = await api('/admin/loyalty/tiers/reevaluate', { method: 'POST' }); setNote(`${r?.moved ?? 0} members moved up.`) }} /></div>}
+    <div className="tiers">{(data?.tiers ?? []).map((t: any) => <div className="tier-card" key={t.id}>
+      <header style={{ background: t.colorHex }}><b>{t.nameEn}</b><span>×{t.earnMultiplier} points</span></header>
+      <div className="body">
+        <span>{t.rank === 1 ? 'Every new member starts here' : <>Needs {t.minQualifyingSpend > 0 ? `KWD ${num(t.minQualifyingSpend)}` : ''}{t.minQualifyingSpend > 0 && t.minTransactions > 0 ? ' and ' : ''}{t.minTransactions > 0 ? `${t.minTransactions} purchases` : ''}</>}</span>
+        {t.rank > 1 && <small>{t.qualificationMonths > 0 ? `Counted over the last ${t.qualificationMonths} months` : 'Counted since joining'}</small>}
+        <span>Pay up to +{t.redeemBonusPercent}% more of the bill with points</span>
+        <span>Welcome bonus: {num(t.upgradeBonusPoints)} points</span>
+        {t.benefitsEn && <pre>{t.benefitsEn}</pre>}
+        {!t.isActive && <Badge value={false} />}
+      </div>
+      {manage && <footer><button className="small" onClick={() => setM(t)}>Edit</button></footer>}</div>)}</div>
+    {m && <Modal title={`${m.nameEn} level`} onClose={() => setM(null)}><Form fields={fields(m.rank)} initial={m} submit="Save" onSubmit={async v => { await api(`/admin/loyalty/tiers/${m.id}`, { method: 'PUT', body: { ...v, minQualifyingSpend: v.minQualifyingSpend ?? 0, minTransactions: v.minTransactions ?? 0, qualificationMonths: v.qualificationMonths ?? 0, redeemBonusPercent: v.redeemBonusPercent ?? 0, upgradeBonusPoints: v.upgradeBonusPoints ?? 0 } }); setM(null); qc.invalidateQueries() }} /></Modal>}
+  </>
+}
+
+// ---------------------------------------------------------------- point value and redeem rules
+function PointsAndRedeem({ data, manage }: { data: any; manage: boolean }) {
+  const qc = useQueryClient(); const b = useBusinesses(); const [m, setM] = useState<'setting' | 'redeem' | null>(null)
+  const s = data?.pointSetting
+  const common: Field[] = [{ name: 'businessId', label: 'Business (empty = all)', type: 'select', options: b.options }, { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true }, { name: 'effectiveTo', label: 'Effective to', type: 'date' }, { name: 'isActive', label: 'Active', type: 'checkbox' }]
+  const forms = { setting: ['/admin/loyalty/point-settings', 'PUT', [{ name: 'pointValue', label: 'Value of 1 point (KWD)', type: 'number', required: true }, { name: 'pendingDays', label: 'Pending days (0 = usable at once)', type: 'number', required: true }, { name: 'expiryMonths', label: 'Expiry (months)', type: 'number', required: true }, { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true }]],
+    redeem: ['/admin/loyalty/redeem-rules', 'POST', [{ name: 'minPoints', label: 'Minimum points', type: 'number', required: true }, { name: 'maxPercentOfBill', label: 'Max % of bill (before the level bonus)', type: 'number', required: true }, ...common]] } as const
+  return <>
+    {s && <div className="grid"><Stat label="Value of 1 point" value={`KWD ${s.pointValue}`} /><Stat label="Pending period" value={`${s.pendingDays} days`} /><Stat label="Expiry" value={`${s.expiryMonths} months`} /></div>}
+    {manage && <div className="actions gap"><button onClick={() => setM('setting')}>Edit point settings</button><button onClick={() => setM('redeem')}>Add redeem rule</button></div>}
+    <div className="card pad"><h3>Redeem rules</h3><Table rows={data?.redeemRules ?? []} columns={[{ key: 'businessId', label: 'Business', render: r => r.businessId ? b.name(r.businessId) : 'All' }, { key: 'minPoints', label: 'Min points', render: r => num(r.minPoints) }, { key: 'maxPercentOfBill', label: 'Max % of bill' }, { key: 'isActive', label: 'Status', render: r => <Badge value={r.isActive} /> }]}
+      actions={manage ? r => <Action label={r.isActive ? 'Deactivate' : 'Activate'} danger={r.isActive} done={() => qc.invalidateQueries()} run={() => api(`/admin/loyalty/redeem-rules/${r.id}`, { method: 'PUT', body: { businessId: r.businessId, minPoints: r.minPoints, maxPercentOfBill: r.maxPercentOfBill, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo, isActive: !r.isActive } })} /> : undefined} /></div>
+    {m && <Modal title="Loyalty rule" onClose={() => setM(null)}><Form submit="Save" initial={m === 'setting' ? s : { effectiveFrom: new Date().toISOString() }} fields={forms[m][2] as unknown as Field[]} onSubmit={async v => { await api(forms[m][0], { method: forms[m][1], body: v }); setM(null); qc.invalidateQueries() }} /></Modal>}
+  </>
+}
+
+// ---------------------------------------------------------------- Odoo and Shopify
+function Integrations() {
+  const qc = useQueryClient(); const b = useBusinesses(); const q = useData<any[]>('/admin/integrations'); const manage = can('integrations.manage')
+  const [m, setM] = useState<{ provider?: 'Odoo' | 'Shopify'; row?: any } | null>(null); const [reveal, setReveal] = useState<any>(null); const [note, setNote] = useState('')
+  const provider = m?.row?.provider ?? m?.provider
+  const fields: Field[] = [{ name: 'name', label: 'Name', required: true }, { name: 'businessId', label: 'Business', type: 'select', required: true, options: b.options },
+    { name: 'baseUrl', label: provider === 'Odoo' ? 'Odoo address (https://company.odoo.com)' : 'Shop address (your-shop.myshopify.com)', required: true },
+    ...(provider === 'Odoo' ? [{ name: 'database', label: 'Odoo database name', required: true }, { name: 'username', label: 'Integration user login', required: true }] : []),
+    { name: 'credential', label: provider === 'Odoo' ? 'Odoo API key (empty keeps the saved one)' : 'Admin API access token (empty keeps the saved one)', type: 'password' },
+    { name: 'webhookSecret', label: provider === 'Odoo' ? 'Shared secret for the webhook (you choose it)' : 'App client secret (signs the webhooks)', type: 'password' },
+    { name: 'defaultBranchId', label: 'Default branch ID (empty = first active branch)' }, { name: 'isActive', label: 'Active', type: 'checkbox' }]
+  return <div className="card pad">
+    <div className="actions gap"><h3>Billing systems</h3>{manage && <><button className="primary" onClick={() => setM({ provider: 'Odoo' })}><Plus size={16} />Connect Odoo</button><button className="primary" onClick={() => setM({ provider: 'Shopify' })}><Plus size={16} />Connect Shopify</button></>}</div>
+    <p className="points-note">Paid orders reach Maskhur by webhook, points are awarded from the product codes, and the member's card level is checked straight away. The POS can also call the API to scan a card and redeem.</p>
+    {note && <div className="alert good" role="status">{note}</div>}
+    {reveal && <div className="alert good"><b>{reveal.name}</b>: copy the API key now, it is not shown again.<code className="secret">{reveal.apiKey}</code>Webhook address: <code className="secret">{reveal.webhookUrl}</code><button className="small" onClick={() => setReveal(null)}>Close</button></div>}
+    <ErrorBox error={q.error} />
+    <Table rows={q.data ?? []} columns={[{ key: 'name', label: 'Name' }, { key: 'provider', label: 'System' }, { key: 'businessId', label: 'Business', render: r => b.name(r.businessId) }, { key: 'baseUrl', label: 'Address' }, { key: 'apiKeyPrefix', label: 'API key', render: r => <code>{r.apiKeyPrefix}…</code> }, { key: 'lastSyncAt', label: 'Last product sync', render: r => r.lastSyncAt ? `${date(r.lastSyncAt)} · ${r.lastSyncMessage ?? ''}` : '—' }, { key: 'isActive', label: 'Status', render: r => <Badge value={r.isActive} /> }]}
+      actions={manage ? r => <>
+        <button className="small" onClick={() => setM({ row: r })}>Edit</button>
+        <Action label="Test connection" done={() => { }} run={async () => { const t: any = await api(`/admin/integrations/${r.id}/test`, { method: 'POST' }); setNote(`${r.name}: ${t.message}`) }} />
+        <Action label="Import products" done={() => qc.invalidateQueries()} run={async () => { const s: any = await api(`/admin/integrations/${r.id}/sync-products`, { method: 'POST' }); setNote(`${r.name}: ${s.message}`) }} />
+        <Action label="New API key" danger done={() => { }} run={async () => setReveal(await api(`/admin/integrations/${r.id}/rotate-key`, { method: 'POST' }))} />
+        <button className="small" onClick={() => setNote(`Webhook address for ${r.name}: ${r.webhookUrl}`)}>Webhook address</button></> : undefined} />
+    {m && <Modal title={`${provider} connection`} onClose={() => setM(null)}><Form fields={fields} initial={m.row ?? {}} submit="Save" onSubmit={async v => {
+      const body = { ...v, provider }
+      const r: any = await api(m.row ? `/admin/integrations/${m.row.id}` : '/admin/integrations', { method: m.row ? 'PUT' : 'POST', body })
+      if (!m.row) setReveal(r); setM(null); qc.invalidateQueries() }} /></Modal>}
+  </div>
+}

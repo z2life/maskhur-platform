@@ -1,0 +1,23 @@
+:root{--ink:#10231f;--muted:#5f706b;--bg:#f7f5f0;--line:#e6e2d8;--brand:#0e4f45;--deep:#082e28;--gold:#c8a04a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 'IBM Plex Sans Arabic',system-ui,sans-serif}
+a{color:var(--brand);text-decoration:none}h1,h2,h3{line-height:1.2;margin:0 0 12px}h1{font-size:clamp(32px,5vw,54px)}h2{font-size:clamp(22px,3vw,30px)}h3{font-size:18px}
+.wrap{max-width:1120px;margin:auto;padding:0 22px}section.wrap{padding-top:56px;padding-bottom:12px}.narrow{max-width:780px}
+.demo{background:var(--gold);color:var(--deep);text-align:center;font-size:13px;padding:3px}
+.nav{background:var(--deep);position:sticky;top:0;z-index:5}.nav .wrap{padding-block:8px;display:flex;align-items:center;gap:24px;min-height:68px;flex-wrap:wrap}.nav a{color:#e6f0ed}.nav nav{display:flex;gap:22px;flex:1;overflow-x:auto;white-space:nowrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:20px}.brand span{width:36px;height:36px;border-radius:11px;background:var(--gold);color:var(--deep);display:grid;place-items:center}
+.lang{border:1px solid #ffffff40;border-radius:8px;padding:3px 12px}
+.hero{background:radial-gradient(circle at 80% 20%,#1a7564,var(--deep) 62%);color:#fff;padding:84px 0}.hero .wrap{display:grid;grid-template-columns:1.2fr 1fr;gap:48px;align-items:center}.hero p{color:#d3e6e0;font-size:18px;max-width:50ch}
+.eyebrow{text-transform:uppercase;letter-spacing:.1em;font-size:13px!important;color:var(--gold)!important;font-weight:700}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}.btn{display:inline-block;border:1px solid #ffffff55;color:#fff;border-radius:11px;padding:12px 22px;font:inherit;font-weight:600;cursor:pointer}.btn.gold{background:var(--gold);border-color:var(--gold);color:var(--deep)}
+.membercard{aspect-ratio:1.6;border-radius:22px;padding:28px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#e5c777,#b38b35);color:var(--deep);box-shadow:0 30px 60px #0008;transform:rotate(-4deg)}.membercard div{display:flex;justify-content:space-between;gap:10px}.membercard b{font-size:26px}.membercard i{width:48px;height:36px;border-radius:8px;background:#ffffff70}
+.head{display:flex;justify-content:space-between;align-items:baseline}
+.steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;counter-reset:s}.steps li,.tile,.offer,.block{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px}
+.steps li::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}.grid.offers{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.tile{color:var(--ink);transition:.2s}.tile:hover{transform:translateY(-3px);box-shadow:0 12px 28px #0e4f4520}.tile p,.offer p{color:var(--muted);margin:4px 0}
+.avatar{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;background:#e3efeb;color:var(--brand);font-weight:700;font-size:22px;margin-bottom:14px;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:contain}
+.offer{border-top:4px solid var(--gold)}.offer small{color:var(--muted)}.block{margin-bottom:14px}.block h2{font-size:19px}.block p{margin:0;color:var(--muted)}
+.notice{background:#fdf3da;border:1px solid #eeddad;border-radius:12px;padding:14px 18px}
+.search{display:flex;gap:10px;margin-bottom:22px}.search input{flex:1;max-width:360px;font:inherit;padding:11px 14px;border:1px solid var(--line);border-radius:11px}
+footer{background:var(--deep);color:#b9d1ca;margin-top:70px;padding:28px 0}footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}footer a{color:#fff;margin-inline-start:18px}
+@media(max-width:800px){.hero{padding:52px 0}.hero .wrap{grid-template-columns:1fr}.nav nav{order:3;flex-basis:100%;padding-bottom:12px}.lang{margin-inline-start:auto}}

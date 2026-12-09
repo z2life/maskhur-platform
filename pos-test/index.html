@@ -1,0 +1,157 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maskhur test POS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,Segoe UI,Arial;background:#f3f1ea;color:#13251f}
+header{background:#0f4d41;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}header b{font-size:16px}
+header .sp{flex:1}main{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px;max-width:1300px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+section{background:#fff;border-radius:10px;padding:12px;border:1px solid #e4dfd0}section h3{margin:0 0 8px;font-size:14px;color:#0f4d41}
+label{display:block;font-size:12px;color:#5b6b64;margin:6px 0 2px}input,select{width:100%;padding:8px;border:1px solid #cfc9b8;border-radius:8px;font:inherit}
+.row{display:flex;gap:8px}.row>*{flex:1}button{padding:8px 12px;border:1px solid #0f4d41;background:#fff;color:#0f4d41;border-radius:8px;font:inherit;cursor:pointer;font-weight:600}
+button.p{background:#0f4d41;color:#fff}button:disabled{opacity:.5}table{width:100%;border-collapse:collapse}td,th{padding:5px;border-bottom:1px solid #eee;text-align:left;font-size:13px}
+.card{border-radius:10px;padding:10px;color:#fff;margin-top:8px}.ok{color:#0a7a3d;font-weight:600}.bad{color:#b3261e;font-weight:600}.muted{color:#6b7a73;font-size:12px}
+#log{background:#10201b;color:#cfe;font:12px ui-monospace,Consolas,monospace;padding:8px;border-radius:8px;max-height:320px;overflow:auto;white-space:pre-wrap}
+#ov{position:fixed;inset:0;background:rgba(10,25,20,.55);display:none;align-items:center;justify-content:center;z-index:9}#ov .box{background:#fff;border-radius:14px;padding:18px;max-width:420px;width:92%;box-shadow:0 10px 40px #0005}#ov h2{margin:0 0 8px;font-size:17px;color:#0f4d41}.full{grid-column:1/-1}.big{font-size:22px;font-weight:700}.tag{display:inline-block;padding:2px 8px;border-radius:99px;background:#efe9d6;font-size:12px}
+table.bill td{padding:4px 8px;border-bottom:1px solid #eee}table.bill td:first-child{color:#666}.big{font-size:20px;font-weight:700}</style></head><body>
+<header><b>Maskhur test POS</b><span class="tag" id="who">not signed in</span><span class="sp"></span>
+<span>API</span><input id="base" style="width:260px" value="http://localhost:5001/api/v1"><button id="out" style="display:none">Sign out</button></header>
+<div id="ov"><div class="box"><h2 id="ovt"></h2><div id="ovb"></div><p style="text-align:right;margin:14px 0 0" id="ovf"></p></div></div>
+<main>
+<section id="s-login" class="full"><h3>1. Staff sign in</h3>
+ <div class="row"><div><label>Email</label><input id="email" value="admin@maskhur.local"></div><div><label>Password</label><input id="pw" type="password"></div></div>
+ <div class="row" id="mfa" style="display:none"><div><label>Verification code (MFA)</label><input id="mfacode"></div></div>
+ <p><button class="p" id="login">Sign in</button> <span class="muted">Use a Super Admin, or a Cashier / Business staff user (a Cashier can only do the POS part).</span></p><div id="login-msg"></div></section>
+
+<section id="s-branch" style="display:none"><h3>2. Branch</h3>
+ <div class="row"><div><label>Business</label><select id="biz"></select></div><div><label>Branch</label><select id="branch"></select></div></div>
+ <div class="row"><div><label>Or paste Branch ID</label><input id="branchid" placeholder="only if the lists are empty"></div></div><div id="branch-msg" class="muted"></div></section>
+
+<section id="s-member" style="display:none"><h3>3. Customer (member)</h3>
+ <div class="row"><div><label>Find by</label><select id="mtype"><option value="PhoneNumber">Phone number</option><option value="MembershipNumber">Membership number</option><option value="Barcode">Card barcode</option><option value="CardToken">QR token (from the app)</option></select></div>
+ <div><label>Value</label><input id="mval" placeholder="e.g. +96550000000"></div></div>
+ <p><button class="p" id="lookup">Find customer</button></p><div id="member"></div></section>
+
+<section id="s-cart" style="display:none"><h3>4. Bill</h3>
+ <div class="row"><div><label>Search product (name or code)</label><input id="psearch" placeholder="type 2+ letters"></div><div><label>&nbsp;</label><select id="pres" size="1"><option>-</option></select></div></div>
+ <div class="row"><div><label>Code (type or scan, then Enter)</label><input id="pcode" autocomplete="off"></div><div><label>Name</label><input id="pname"></div><div><label>Qty</label><input id="pqty" type="number" value="1" min="1"></div><div><label>Price (KWD)</label><input id="pprice" type="number" step="0.001" value="5"></div></div>
+ <p id="pmsg" class="muted">Type a product code and press Enter: the name and price fill in by themselves and the item is added.</p>
+ <p><button id="add">Add to bill</button> <button id="clear">Clear</button></p>
+ <table id="cart"></table><p class="big">Total: <span id="total">0.000</span> KWD</p>
+ <div class="row"><div><label>Receipt number</label><input id="receipt"></div></div>
+ <p><button class="p" id="earn">Complete sale and give points</button></p><div id="sale"></div></section>
+
+<section id="s-redeem" style="display:none"><h3>5. Use points (discount)</h3>
+ <div class="row"><div><label>Points to use</label><input id="rpoints" type="number" value="100"></div><div><label>Bill amount (KWD)</label><input id="rbill" type="number" step="0.001"></div></div>
+ <p><button class="p" id="redeem">Start redemption</button> <button id="rconfirm" disabled>Confirm at counter</button> <button id="rcancel" disabled>Cancel</button> <button id="rpoll" disabled>Refresh status</button></p><div id="red"></div>
+ <p class="muted">If member confirmation is on, the customer must approve in the mobile app first (My points, pending redemption). Then press Confirm.</p></section>
+
+<section id="s-refund" style="display:none"><h3>6. Return / refund</h3>
+ <div class="row"><div><label>Receipt number or Sale ID</label><input id="rfid" placeholder="receipt number of the bill"></div><div><label>&nbsp;</label><button id="rfload">Load bill</button></div></div>
+ <div id="rfbill"></div>
+ <label>Reason</label><input id="rfreason" value="Customer returned item"><p><button class="p" id="refund" disabled>Refund selected products</button> <button id="refundall" disabled>Refund whole bill</button></p><div id="rf"></div>
+ <p class="muted">Tick the products the customer brings back. Only the points earned by those products are taken back.</p></section>
+
+<section class="full"><h3>Live API log (every call this POS makes)</h3><div id="log">Waiting…</div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let tok='',refresh='',mfaTok='',member=null,cart=[],lastRed=null,claims={};let lastDiscount=0;
+const B=()=>$('base').value.replace(/\/+$/,'');
+const uid=()=>crypto.randomUUID?crypto.randomUUID():'x'+Date.now()+Math.random();
+const money=n=>Number(n||0).toFixed(3);
+function log(t){const l=$('log');l.textContent=(l.textContent==='Waiting…'?'':l.textContent)+t+'\n';l.scrollTop=l.scrollHeight}
+async function api(method,path,body,headers={}){
+  const h={'Content-Type':'application/json',...headers};if(tok)h.Authorization='Bearer '+tok;
+  log('\n> '+method+' '+path+(body?'\n  '+JSON.stringify(body):''));
+  let res;try{res=await fetch(B()+path,{method,headers:h,body:body?JSON.stringify(body):undefined})}catch(e){log('< NETWORK ERROR: '+e.message+' (is the backend running? is CORS allowing http://localhost:5175?)');throw new Error('Cannot reach the server at '+B())}
+  const j=await res.json().catch(()=>null);log('< '+res.status+' '+(j?JSON.stringify(j.success===false?{message:j.message,errors:j.errors}:j.data??j).slice(0,700):''));
+  if(!res.ok||(j&&j.success===false))throw new Error(j?.message||('HTTP '+res.status)+(j?.errors?': '+JSON.stringify(j.errors):''));return j?.data??j}
+const msg=(el,t,bad)=>{$(el).innerHTML='<span class="'+(bad?'bad':'ok')+'">'+t+'</span>'};
+function jwt(t){try{const p=JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));return p}catch{return{}}}
+function arr(v){return v==null?[]:Array.isArray(v)?v:[v]}
+function after(tokens){tok=tokens.accessToken;refresh=tokens.refreshToken;claims=jwt(tok);
+ const perms=arr(claims.permission);$('who').textContent='signed in ('+(perms.length)+' permissions)';$('out').style.display='';
+ ['s-branch','s-member','s-cart','s-redeem','s-refund'].forEach(i=>$(i).style.display='');$('receipt').value='R-'+Date.now().toString().slice(-8);loadBranches()}
+$('login').onclick=async()=>{try{
+  let r;if(mfaTok){r=await api('POST','/staff/auth/mfa/verify',{mfaToken:mfaTok,code:$('mfacode').value.trim()})}
+  else r=await api('POST','/staff/auth/login',{email:$('email').value.trim(),password:$('pw').value});
+  if(r.mfaRequired){mfaTok=r.mfaToken;$('mfa').style.display='';msg('login-msg','Enter the verification code, then press Sign in again.');return}
+  mfaTok='';$('mfa').style.display='none';after(r.tokens||r);msg('login-msg','Signed in.')}catch(e){msg('login-msg',e.message,1)}};
+$('out').onclick=()=>location.reload();
+async function loadBranches(){
+ const bizs=$('biz'),br=$('branch');bizs.innerHTML='';br.innerHTML='';
+ try{const r=await api('GET','/admin/businesses?pageSize=100');(r.items||[]).forEach(b=>bizs.add(new Option(b.nameEn||b.name,b.id)))}catch{}
+ const cb=arr(claims.business_id)[0];if(cb&&![...bizs.options].some(o=>o.value===cb))bizs.add(new Option('My business',cb));
+ const cbr=arr(claims.branch_id);
+ async function fill(){br.innerHTML='';if(!bizs.value)return;try{const l=await api('GET','/businesses/'+bizs.value+'/branches');(l||[]).forEach(b=>br.add(new Option(b.nameEn||b.name,b.id)))}catch{}
+   if(!br.options.length&&cbr.length)cbr.forEach(b=>br.add(new Option('Assigned branch '+b.slice(0,8),b)))}
+ bizs.onchange=fill;await fill();
+ $('branch-msg').textContent=br.options.length?'':'No branches found. Create a business and a branch in the portal first, or paste a Branch ID.'}
+const branchId=()=>$('branchid').value.trim()||$('branch').value;
+$('lookup').onclick=async()=>{try{
+ const body={[$('mtype').value[0].toLowerCase()+$('mtype').value.slice(1)]:$('mval').value.trim()};const bill=cart.reduce((s,l)=>s+l.q*l.p,0);if(bill>0)body.billAmount=bill;
+ const m=await api('POST','/pos/members/lookup',body);member=m;
+ $('member').innerHTML='<div class="card" style="background:'+(m.tierColor||'#444')+'"><b>'+m.fullName+'</b> · #'+m.membershipNumber+'<br>Card: <b>'+m.tierName+'</b> (earn x'+m.earnMultiplier+')<br>Points: <b>'+m.availablePoints+'</b> available, '+m.pendingPoints+' pending<br>Worth '+money(m.redeemableValue)+' KWD · '+(m.canRedeem?'<span style="color:#cfc">can redeem up to '+m.maxRedeemablePoints+' pts ('+money(m.maxDiscountAmount)+' KWD)</span>':'<span style="color:#fdd">cannot redeem: '+(m.redeemMessage||'')+'</span>')+'</div>';
+ $('rpoints').value=m.maxRedeemablePoints||0;$('rbill').value=money(bill)}catch(e){msg('member',e.message,1)}};
+let ptimer;$('psearch').oninput=()=>{clearTimeout(ptimer);ptimer=setTimeout(async()=>{const q=$('psearch').value.trim();const s=$('pres');if(q.length<2)return;
+ try{const r=await api('GET','/admin/loyalty/products?pageSize=15&search='+encodeURIComponent(q));s.innerHTML='';s.size=Math.min(6,(r.items||[]).length||1);(r.items||[]).forEach(p=>{const o=new Option(p.productCode+' · '+p.name+' ['+(p.categoryName||'no category')+']'+(p.sold?' - SOLD (bill '+p.soldOnReceipt+')':''),p.id);if(p.sold)o.disabled=true;o.dataset.c=p.productCode;o.dataset.n=p.name;s.add(o)});if(!(r.items||[]).length)s.add(new Option('No match',''))}catch{}},350)};
+$('pres').onchange=e=>{const o=e.target.selectedOptions[0];if(o&&o.dataset.c){$('pcode').value=o.dataset.c;$('pname').value=o.dataset.n}};
+function draw(){const t=$('cart');t.innerHTML='<tr><th>Code</th><th>Name</th><th>Qty</th><th>Line</th><th></th></tr>'+cart.map((l,i)=>'<tr><td>'+l.c+'</td><td>'+l.n+'</td><td>'+l.q+'</td><td>'+money(l.q*l.p)+'</td><td><button onclick="cart.splice('+i+',1);draw()">x</button></td></tr>').join('');
+ const tot=cart.reduce((s,l)=>s+l.q*l.p,0);$('total').textContent=money(tot);$('rbill').value=money(tot)}
+$('add').onclick=()=>{const c=$('pcode').value.trim(),q=c?1:(+$('pqty').value||1),p=+$('pprice').value||0;if(!c&&!$('pname').value.trim())return;if(c&&cart.some(x=>(x.c||'').toLowerCase()===c.toLowerCase())){$('pmsg').innerHTML='<span class="bad">'+c+' is already on this bill.</span>';return}cart.push({c,n:$('pname').value.trim()||c,q,p});draw();$('pcode').value='';$('pname').value=''};
+async function codeLookup(addNow){const c=$('pcode').value.trim();if(!c)return;
+ try{const p=await api('GET','/pos/products/'+encodeURIComponent(c));
+  if(p.available===false){$('pname').value='';$('pprice').value='';$('pmsg').innerHTML='<span class="bad"><b>'+p.productCode+' - '+p.name+'</b> is not available. It was already sold on bill '+p.soldOnReceipt+'.</span>';return}
+  if(cart.some(x=>(x.c||'').toLowerCase()===c.toLowerCase())){$('pmsg').innerHTML='<span class="bad">'+c+' is already on this bill. Each product code is one item.</span>';return}
+  $('pname').value=p.name;if(p.salePrice!=null)$('pprice').value=p.salePrice;
+  $('pmsg').innerHTML='<span class="ok">'+p.name+'</span> · '+(p.salePrice!=null?money(p.salePrice)+' KWD':'<span class="bad">no price saved - type the price</span>')+' · category: '+(p.categoryName||'<span class="bad">none (earns no points)</span>');
+  if(addNow&&p.salePrice!=null){$('add').click();$('pcode').focus()}else if(addNow){$('pprice').focus()}}
+ catch(e){$('pname').value='';$('pmsg').innerHTML='<span class="bad">'+e.message+'</span> You can still type the name and price by hand.'}}
+$('pcode').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();codeLookup(true)}});
+$('pcode').addEventListener('change',()=>codeLookup(false));
+$('clear').onclick=()=>{cart=[];draw()};
+$('earn').onclick=async()=>{try{if(!member)throw new Error('Find the customer first (step 3).');if(!cart.length)throw new Error('Add at least one product.');if(!branchId())throw new Error('Choose a branch (step 2).');
+ const total=cart.reduce((s,l)=>s+l.q*l.p,0);
+ const r=await api('POST','/pos/transactions',{branchId:branchId(),memberId:member.memberId,grossAmount:+total.toFixed(3),eligibleAmount:+total.toFixed(3),currency:'KWD',receiptNumber:$('receipt').value.trim(),transactionTime:new Date().toISOString(),
+  lines:cart.map(l=>({productCode:l.c||null,name:l.n,quantity:l.q,lineAmount:+(l.q*l.p).toFixed(3)}))},{'Idempotency-Key':uid()});
+ $('rfid').value=$('receipt').value.trim();
+ const pv=+r.pointValue||0,worth=+r.pointsValue||0,bill=+r.grossAmount||0,disc=+(lastDiscount||0),pay=Math.max(0,bill-disc);
+ const billHtml='<table class="bill"><tr><td>Bill number</td><td><b>'+r.receiptNumber+'</b></td></tr><tr><td>Customer</td><td>'+(member?member.fullName:'')+'</td></tr><tr><td>Bill total</td><td><b>'+money(bill)+' KWD</b></td></tr>'+(disc>0?'<tr><td>Points discount</td><td>- '+money(disc)+' KWD</td></tr><tr><td>Amount to pay</td><td class="big">'+money(pay)+' KWD</td></tr>':'<tr><td>Amount to pay</td><td class="big">'+money(bill)+' KWD</td></tr>')+'<tr><td>Points earned</td><td><b>'+r.pointsAwarded+' pts</b> = <b class="ok">'+money(worth)+' KWD</b> <span class="muted">(1 point = '+money(pv)+' KWD)</span></td></tr><tr><td>Points status</td><td>'+(r.pointsArePending?'pending - usable after the waiting period':'available now')+'</td></tr><tr><td>Points balance</td><td>'+r.availablePointsAfter+' available</td></tr></table>';
+ $('sale').innerHTML='<div class="ok">Sale saved.</div>'+billHtml+
+  '<table><tr><th>Product</th><th>Category</th><th>Amount</th><th>Rate</th><th>Points</th></tr>'+(r.lines||[]).map(l=>'<tr><td>'+(l.productName||l.productCode)+'</td><td>'+(l.category||'<span class="bad">no category - no points</span>')+'</td><td>'+money(l.lineAmount)+'</td><td>'+l.rateApplied+'</td><td>'+l.pointsAwarded+'</td></tr>').join('')+'</table>'+
+  '<p class="muted">Points per line = amount x rate x card multiplier (x'+(r.earnMultiplier||1)+' for this card). The bill earns the rounded-down total, so fractions are not lost.</p>'+
+  '<p>Card: '+(r.tierCode||'')+(r.tierUpgradedTo?' <b class="ok">upgraded to '+r.tierUpgradedTo+'!</b>':'')+'</p><p class="muted">Sale ID: '+r.id+'</p>';
+ popup('Bill paid','<div style="font-size:15px">'+billHtml+'</div>');lastDiscount=0;
+ cart=[];draw();$('receipt').value='R-'+Date.now().toString().slice(-8);$('lookup').click()}catch(e){msg('sale',e.message,1)}};
+function popup(title,html,btns){$('ovt').textContent=title;$('ovb').innerHTML=html;const f=$('ovf');f.innerHTML='';
+ (btns||[{t:'OK',p:1}]).forEach(x=>{const b=document.createElement('button');b.textContent=x.t;if(x.p)b.className='p';b.style.marginLeft='8px';b.onclick=()=>{$('ov').style.display='none';x.f&&x.f()};f.appendChild(b)});$('ov').style.display='flex'}
+const closePopup=()=>{$('ov').style.display='none'};
+let poller=null,notified=false;
+function showRed(r){lastRed=r;$('red').innerHTML='<p>Status: <b>'+r.status+'</b> · '+r.points+' pts = <b>'+money(r.discountAmount)+' KWD</b> discount'+(r.discountCode?' · code <b>'+r.discountCode+'</b>':'')+'<br>Customer approved in the app: <b>'+(r.memberConfirmed?'YES':'not yet')+'</b> · hold ends '+new Date(r.holdExpiresAt).toLocaleTimeString()+'</p>';
+ ['rconfirm','rcancel','rpoll'].forEach(i=>$(i).disabled=false);if(r.status!=='Hold'){$('rconfirm').disabled=$('rcancel').disabled=true;stopPoll()}}
+function stopPoll(){if(poller){clearInterval(poller);poller=null}}
+function startPoll(){stopPoll();notified=false;poller=setInterval(async()=>{try{const r=await api('GET','/pos/redemptions/'+lastRed.id);showRed(r);
+  if(r.memberConfirmed&&!notified&&r.status==='Hold'){notified=true;popup('Customer approved','<p><b>'+r.points+' points</b> = <b>'+money(r.discountAmount)+' KWD</b> discount.</p><p>Press Confirm to apply the discount.</p>',[{t:'Confirm now',p:1,f:()=>$('rconfirm').click()},{t:'Later'}])}
+  if(r.status==='Expired'||r.status==='Cancelled'){stopPoll();popup('Redemption '+r.status.toLowerCase(),'<p class="bad">The points went back to the customer.</p>')}}catch{}},3000)}
+$('redeem').onclick=()=>{if(!member){popup('Find the customer first','<p>Use step 3 to find the customer.</p>');return}
+ const pts=+$('rpoints').value,bill=+$('rbill').value;
+ popup('Use points now?','<p>Customer: <b>'+member.fullName+'</b><br>Points to use: <b>'+pts+'</b><br>Bill: <b>'+money(bill)+' KWD</b></p><p>The customer will get a request in the Maskhur app and must approve it.</p>',
+  [{t:'Cancel'},{t:'Yes, redeem now',p:1,f:async()=>{try{const r=await api('POST','/pos/redemptions',{branchId:branchId(),memberId:member.memberId,points:pts,billAmount:bill},{'Idempotency-Key':uid()});showRed(r);startPoll();
+    popup('Waiting for the customer','<p>A notification was sent to <b>'+member.fullName+'</b>.</p><p>Ask them to open the Maskhur app and press <b>Approve</b>. This screen updates by itself.</p>')}catch(e){popup('Cannot redeem','<p class="bad">'+e.message+'</p>')}}}])};
+$('rpoll').onclick=async()=>{try{showRed(await api('GET','/pos/redemptions/'+lastRed.id))}catch(e){msg('red',e.message,1)}};
+$('rconfirm').onclick=async()=>{try{const r=await api('POST','/pos/redemptions/'+lastRed.id+'/confirm');showRed(r);
+ lastDiscount=+r.discountAmount||0;$('rbill').dataset.d=lastDiscount;popup('Points redeemed','<p class="ok">Give the customer a discount of <b>'+money(r.discountAmount)+' KWD</b>.</p><p>'+r.points+' points were used.</p>');$('lookup').click()}catch(e){popup('Cannot confirm','<p class="bad">'+e.message+'</p>')}};
+$('rcancel').onclick=async()=>{try{showRed(await api('POST','/pos/redemptions/'+lastRed.id+'/cancel'));popup('Redemption cancelled','<p>The points went back to the customer.</p>');$('lookup').click()}catch(e){msg('red',e.message,1)}};
+let bill=null;
+$('rfload').onclick=async()=>{try{const v=$('rfid').value.trim();if(!v)throw new Error('Enter the receipt number.');
+ bill=/^[0-9a-f-]{36}$/i.test(v)?await api('GET','/pos/transactions/'+v):await api('GET','/pos/transactions/by-receipt/'+encodeURIComponent(v));
+ $('rfbill').innerHTML='<p>Bill <b>'+bill.receiptNumber+'</b> · total '+money(bill.grossAmount)+' KWD · points earned '+bill.pointsAwarded+' · status '+bill.status+'</p><table><tr><th></th><th>Product</th><th>Amount</th><th>Points</th></tr>'+
+  (bill.lines||[]).map((l,i)=>'<tr><td><input type="checkbox" class="rfl" value="'+l.id+'" '+(l.refunded?'disabled checked':'')+'></td><td>'+(l.productName||l.productCode)+(l.refunded?' <span class="muted">(already returned)</span>':'')+'</td><td>'+money(l.lineAmount)+'</td><td>'+l.pointsAwarded+'</td></tr>').join('')+'</table>';
+ $('refund').disabled=$('refundall').disabled=false;$('rf').innerHTML=''}catch(e){bill=null;$('refund').disabled=$('refundall').disabled=true;msg('rf',e.message,1)}};
+async function doRefund(body,label){try{const r=await api('POST','/pos/transactions/'+bill.id+'/refund',{...body,reason:$('rfreason').value},{'Idempotency-Key':uid()});
+ popup('Refund done','<p class="ok">'+label+'</p><p>Refunded: <b>'+money(r.amount)+' KWD</b><br>Points taken back from the customer: <b>'+r.pointsReversed+'</b>'+(r.pointsNotRecovered?'<br><span class="bad">Not recoverable (already spent): '+r.pointsNotRecovered+'</span>':'')+'</p>');
+ $('rf').innerHTML='';$('rfload').click();if(member)$('lookup').click()}catch(e){popup('Cannot refund','<p class="bad">'+e.message+'</p>')}}
+$('refund').onclick=()=>{const ids=[...document.querySelectorAll('.rfl:checked:not(:disabled)')].map(x=>x.value);if(!ids.length){popup('Select products','<p>Tick at least one product to return.</p>');return}
+ popup('Refund selected products?','<p>'+ids.length+' product(s) will be refunded and their points taken back.</p>',[{t:'Cancel'},{t:'Refund',p:1,f:()=>doRefund({type:'Partial',lineIds:ids},ids.length+' product(s) returned.')}])};
+$('refundall').onclick=()=>popup('Refund the whole bill?','<p>All remaining products are refunded and all their points taken back.</p>',[{t:'Cancel'},{t:'Refund all',p:1,f:()=>doRefund({type:'Full'},'Whole bill refunded.')}]);
+draw();
+</script></body></html>

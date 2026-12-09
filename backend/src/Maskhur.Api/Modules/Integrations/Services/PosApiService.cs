@@ -1,0 +1,262 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Maskhur.Api.Common;
+using Maskhur.Api.Data;
+using Maskhur.Api.Helpers;
+using Maskhur.Api.Modules.Earning.Dtos;
+using Maskhur.Api.Modules.Earning.Services;
+using Maskhur.Api.Modules.Integrations.Dtos;
+using Maskhur.Api.Modules.Integrations.Models;
+using Maskhur.Api.Modules.Loyalty.Services;
+using Maskhur.Api.Modules.Members.Models;
+using Maskhur.Api.Modules.Redemptions.Dtos;
+using Maskhur.Api.Modules.Redemptions.Services;
+using Microsoft.EntityFrameworkCore;
+
+namespace Maskhur.Api.Modules.Integrations.Services;
+
+/// <summary>
+/// What Odoo and Shopify call. Two ways in: (1) the REST endpoints with an API key, for a POS screen or script that wants to
+/// scan a card, show points and redeem; (2) webhooks that report a paid order so points are awarded without anyone clicking.
+/// Both end in the same earning and redeeming code the Maskhur counter uses, so the rules never differ between systems.
+/// </summary>
+public class PosApiService
+{
+    private readonly AppDbContext _db;
+    private readonly EarningService _earning;
+    private readonly RedemptionsService _redemptions;
+    private readonly SecretProtector _secrets;
+    private readonly OdooClient _odoo;
+    private readonly ShopifyClient _shopify;
+
+    public PosApiService(AppDbContext db, EarningService earning, RedemptionsService redemptions, SecretProtector secrets, OdooClient odoo, ShopifyClient shopify)
+    {
+        _db = db; _earning = earning; _redemptions = redemptions; _secrets = secrets; _odoo = odoo; _shopify = shopify;
+    }
+
+    // ------------------------------------------------------------------ API key
+
+    public async Task<PosIntegration> Authenticate(string? apiKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(apiKey)) throw new UnauthorizedException("Send your API key in the X-Api-Key header.");
+        var hash = TokenHelper.Sha256(apiKey.Trim());
+        var i = await _db.PosIntegrations.AsNoTracking().FirstOrDefaultAsync(x => x.ApiKeyHash == hash, ct);
+        if (i is null || !i.IsActive) throw new UnauthorizedException("The API key is not valid.");
+        var businessActive = await _db.Businesses.AsNoTracking().AnyAsync(b => b.Id == i.BusinessId && b.IsActive, ct);
+        if (!businessActive) throw new ForbiddenException("This business is switched off.");
+        return i;
+    }
+
+    private static SaleSource SourceOf(PosIntegration i) => i.Provider == PosProvider.Odoo ? SaleSource.Odoo : SaleSource.Shopify;
+
+    private async Task<Guid> ResolveBranch(PosIntegration i, Guid? requested, CancellationToken ct)
+    {
+        var id = requested ?? i.DefaultBranchId;
+        if (id.HasValue)
+        {
+            if (!await _db.Branches.AsNoTracking().AnyAsync(b => b.Id == id && b.BusinessId == i.BusinessId && b.IsActive, ct))
+                throw new BadRequestException("That branch is not an active branch of this business.");
+            return id.Value;
+        }
+        var first = await _db.Branches.AsNoTracking().Where(b => b.BusinessId == i.BusinessId && b.IsActive).OrderBy(b => b.CreatedAt).Select(b => (Guid?)b.Id).FirstOrDefaultAsync(ct);
+        return first ?? throw new BadRequestException("This business has no active branch. Create one first.");
+    }
+
+    // ------------------------------------------------------------------ REST: scan, earn, redeem
+
+    /// <summary>Scan the card barcode: returns the name, card level, points and whether they can be redeemed.</summary>
+    public async Task<MemberLookupResultDto> Lookup(string? apiKey, MemberLookupDto request, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        return await _earning.LookupMemberCore(i.BusinessId, request, ct);
+    }
+
+    public async Task<PosTransactionDto> Sale(string? apiKey, PosSaleRequestDto request, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        var member = await _earning.ResolveMemberAsync(new MemberLookupDto { Barcode = request.MemberBarcode, PhoneNumber = request.PhoneNumber, CardToken = request.CardToken }, true, ct);
+        return await ProcessSale(i, member, request.ExternalOrderId.Trim(), request.ReceiptNumber, request.TransactionTime, request.GrossAmount, request.Currency,
+            request.Lines.Select(l => new EarnLineInput { ProductCode = l.ProductCode, Name = l.Name, Quantity = l.Quantity <= 0 ? 1 : l.Quantity, LineAmount = l.LineAmount, CategoryHint = l.Category }).ToList(),
+            request.BranchId, ct);
+    }
+
+    private async Task<PosTransactionDto> ProcessSale(PosIntegration i, Member member, string externalId, string? receipt, DateTime? at, decimal? gross, string? currency,
+        List<EarnLineInput> lines, Guid? branchId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(externalId)) throw new BadRequestException("ExternalOrderId is required.");
+        var branch = await ResolveBranch(i, branchId, ct);
+        var total = gross is > 0 ? gross.Value : lines.Sum(l => l.LineAmount);
+        var source = SourceOf(i);
+        var save = await _earning.RecordSaleAsync(new SaleCommand
+        {
+            BusinessId = i.BusinessId, BranchId = branch, PosIntegrationId = i.Id, Member = member, GrossAmount = total,
+            Currency = string.IsNullOrWhiteSpace(currency) ? "KWD" : currency.Trim().ToUpperInvariant(),
+            ReceiptNumber = string.IsNullOrWhiteSpace(receipt) ? externalId : receipt.Trim(), IdempotencyKey = $"{source}:{externalId}".ToLowerInvariant(),
+            TransactionTime = at ?? DateTime.UtcNow, Source = source, ExternalReference = externalId, Lines = lines
+        }, ct);
+        return save;
+    }
+
+    public async Task<RedemptionDto> Redeem(string? apiKey, PosRedeemRequestDto request, string? idempotencyKey, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        if (string.IsNullOrWhiteSpace(idempotencyKey)) throw new BadRequestException("Send an Idempotency-Key header so a retry cannot hold the points twice.");
+        var member = await _earning.ResolveMemberAsync(new MemberLookupDto { Barcode = request.Barcode, PhoneNumber = request.PhoneNumber, CardToken = request.CardToken }, true, ct);
+        var branch = await ResolveBranch(i, request.BranchId, ct);
+        await _db.SaveChangesAsync(ct);   // stores that a QR token was used
+        return await _redemptions.CreateHoldCore(i.BusinessId, branch, null, i.Id,
+            new CreateRedemptionDto { BranchId = branch, MemberId = member.Id, Points = request.Points, BillAmount = request.BillAmount }, idempotencyKey, ct);
+    }
+
+    public async Task<RedemptionDto> GetRedemption(string? apiKey, Guid id, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        return await _redemptions.GetCore(id, i.BusinessId, ct);
+    }
+
+    /// <summary>Completes the redemption once the member approved it. Shopify also gets a one-time discount code to apply to the order.</summary>
+    public async Task<RedemptionDto> ConfirmRedemption(string? apiKey, Guid id, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        await _redemptions.CheckConfirmableAsync(id, i.BusinessId, ct);
+        string? code = null;
+        if (i.Provider == PosProvider.Shopify)
+        {
+            var current = await _redemptions.GetCore(id, i.BusinessId, ct);
+            if (current.DiscountCode is null)
+            {
+                var token = _secrets.Unprotect(i.CredentialProtected) ?? throw new BadRequestException("The Shopify access token is missing. Edit the connection.");
+                code = "MSK" + TokenHelper.GenerateSecureToken(12).Replace("-", "").Replace("_", "").ToUpperInvariant()[..8];
+                await _shopify.CreateDiscountCode(i.BaseUrl, token, code, current.DiscountAmount, DateTime.UtcNow.AddMinutes(30), ct);
+            }
+        }
+        return await _redemptions.ConfirmCore(id, i.BusinessId, code, ct);
+    }
+
+    public async Task<RedemptionDto> CancelRedemption(string? apiKey, Guid id, CancellationToken ct)
+    {
+        var i = await Authenticate(apiKey, ct);
+        return await _redemptions.CancelCore(id, i.BusinessId, ct);
+    }
+
+    // ------------------------------------------------------------------ Shopify webhook (orders/paid)
+
+    public async Task<WebhookResultDto> ShopifyOrderPaid(string? shopDomain, string? hmacHeader, byte[] body, CancellationToken ct)
+    {
+        var shop = (shopDomain ?? "").Trim().ToLowerInvariant();
+        var i = await _db.PosIntegrations.AsNoTracking().FirstOrDefaultAsync(x => x.Provider == PosProvider.Shopify && x.IsActive && x.BaseUrl == shop, ct)
+                ?? throw new UnauthorizedException("Unknown shop.");
+        var secret = _secrets.Unprotect(i.WebhookSecretProtected) ?? throw new UnauthorizedException("This connection has no webhook secret.");
+
+        byte[] sent;
+        try { sent = Convert.FromBase64String(hmacHeader ?? ""); } catch (FormatException) { throw new UnauthorizedException("Bad signature."); }
+        var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body);
+        if (!CryptographicOperations.FixedTimeEquals(sent, expected)) throw new UnauthorizedException("Bad signature.");
+
+        using var doc = JsonDocument.Parse(body);
+        var o = doc.RootElement;
+        var orderId = o.TryGetProperty("id", out var idEl) ? idEl.ToString() : null;
+        if (string.IsNullOrEmpty(orderId)) return Skipped("No order id.");
+        var currency = Text(o, "currency") ?? "KWD";
+        if (!currency.Equals("KWD", StringComparison.OrdinalIgnoreCase)) return Skipped($"Order is in {currency}; only KWD earns points.");
+
+        // Who bought? A Maskhur card number saved on the order, else the customer's phone number.
+        Member? member = null;
+        var candidates = new List<MemberLookupDto>();
+        if (o.TryGetProperty("note_attributes", out var attrs) && attrs.ValueKind == JsonValueKind.Array)
+            foreach (var a in attrs.EnumerateArray())
+            {
+                var n = Text(a, "name")?.ToLowerInvariant();
+                if (n is "maskhur_barcode" or "maskhur" or "membership" or "membership_number") candidates.Add(new MemberLookupDto { Barcode = Text(a, "value") });
+            }
+        foreach (var phone in new[] { Nested(o, "customer", "phone"), Text(o, "phone"), Nested(o, "billing_address", "phone"), Nested(o, "shipping_address", "phone") })
+            if (!string.IsNullOrWhiteSpace(phone)) candidates.Add(new MemberLookupDto { PhoneNumber = phone });
+        foreach (var c in candidates)
+        {
+            try { member = await _earning.ResolveMemberAsync(c, false, ct); break; }
+            catch (AppException) { /* try the next way of identifying the customer */ }
+        }
+        if (member is null) return Skipped("No Maskhur member matched this order (no card number or known phone).");
+
+        var lines = new List<EarnLineInput>();
+        if (o.TryGetProperty("line_items", out var items) && items.ValueKind == JsonValueKind.Array)
+            foreach (var l in items.EnumerateArray())
+            {
+                var qty = Number(l, "quantity"); if (qty <= 0) qty = 1;
+                var amount = Number(l, "price") * qty - Number(l, "total_discount");
+                if (amount <= 0) continue;
+                lines.Add(new EarnLineInput { ProductCode = Text(l, "sku"), Name = Text(l, "name") ?? Text(l, "title"), Quantity = qty, LineAmount = amount });
+            }
+        if (lines.Count == 0) return Skipped("The order has no paid lines.");
+
+        var tx = await ProcessSale(i, member, orderId, Text(o, "name"), ParseDate(Text(o, "processed_at") ?? Text(o, "created_at")), Number(o, "total_price"), currency, lines, null, ct);
+        return new WebhookResultDto { Processed = true, Message = $"{tx.PointsAwarded} points awarded.", Transaction = tx };
+    }
+
+    // ------------------------------------------------------------------ Odoo webhook (order paid)
+
+    public async Task<WebhookResultDto> OdooOrderPaid(Guid integrationId, string? secretHeader, JsonElement body, CancellationToken ct)
+    {
+        var i = await _db.PosIntegrations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == integrationId && x.Provider == PosProvider.Odoo && x.IsActive, ct)
+                ?? throw new UnauthorizedException("Unknown connection.");
+        var secret = _secrets.Unprotect(i.WebhookSecretProtected) ?? throw new UnauthorizedException("This connection has no webhook secret.");
+        var a = Encoding.UTF8.GetBytes(secret);
+        var b = Encoding.UTF8.GetBytes(secretHeader ?? "");
+        if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b)) throw new UnauthorizedException("Bad secret.");
+
+        var orderId = 0;
+        if (body.ValueKind != JsonValueKind.Object || !(TryInt(body, "id", out orderId) || TryInt(body, "_id", out orderId)))
+            return Skipped("The webhook body has no order id.");
+
+        var credential = _secrets.Unprotect(i.CredentialProtected) ?? throw new BadRequestException("The Odoo API key is missing. Edit the connection.");
+        var order = await _odoo.GetPosOrder(i.BaseUrl, i.Database ?? "", i.Username ?? "", credential, orderId, ct);
+        if (order is null) return Skipped("Order not found in Odoo.");
+        if (order.State is not ("paid" or "done" or "invoiced")) return Skipped($"Order is '{order.State}', not paid yet.");
+        if (order.Total <= 0 || order.Lines.Any(l => l.Quantity < 0)) return Skipped("Returns and refunds are not handled by the webhook.");
+
+        Member? member = null;
+        var tries = new List<MemberLookupDto>();
+        if (!string.IsNullOrWhiteSpace(order.PartnerBarcode)) tries.Add(new MemberLookupDto { Barcode = order.PartnerBarcode });
+        if (!string.IsNullOrWhiteSpace(order.PartnerPhone)) tries.Add(new MemberLookupDto { PhoneNumber = order.PartnerPhone });
+        foreach (var t in tries)
+        {
+            try { member = await _earning.ResolveMemberAsync(t, false, ct); break; }
+            catch (AppException) { }
+        }
+        if (member is null) return Skipped("No Maskhur member matched the customer on this order. Put the card number in the customer's Barcode field in Odoo.");
+
+        var lines = order.Lines.Where(l => l.Total > 0)
+            .Select(l => new EarnLineInput { ProductCode = l.ProductCode, Name = l.Name, Quantity = l.Quantity <= 0 ? 1 : l.Quantity, LineAmount = l.Total }).ToList();
+        var tx = await ProcessSale(i, member, orderId.ToString(CultureInfo.InvariantCulture), order.Reference, order.At, order.Total, "KWD", lines, null, ct);
+        return new WebhookResultDto { Processed = true, Message = $"{tx.PointsAwarded} points awarded.", Transaction = tx };
+    }
+
+    // ------------------------------------------------------------------ small JSON helpers
+
+    private static WebhookResultDto Skipped(string why) => new() { Processed = false, Message = why };
+
+    private static string? Text(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static string? Nested(JsonElement e, string parent, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(parent, out var p) && p.ValueKind == JsonValueKind.Object ? Text(p, name) : null;
+
+    /// <summary>Shopify sends money as strings ("12.500"); Odoo as numbers.</summary>
+    private static decimal Number(JsonElement e, string name)
+    {
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var v)) return 0m;
+        if (v.ValueKind == JsonValueKind.Number) return v.GetDecimal();
+        return v.ValueKind == JsonValueKind.String && decimal.TryParse(v.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out var d) ? d : 0m;
+    }
+
+    private static bool TryInt(JsonElement e, string name, out int value)
+    {
+        value = 0;
+        return e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out value);
+    }
+
+    private static DateTime? ParseDate(string? s) =>
+        DateTime.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var d) ? d : null;
+}
