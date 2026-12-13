@@ -20,6 +20,7 @@ using Maskhur.Api.Modules.Support.Services;
 using Maskhur.Api.Modules.Users.Services;
 using Maskhur.Api.Modules.Wallet.Services;
 
+
 namespace Maskhur.Api.Config;
 
 /// <summary>Registers every module service (concrete classes, no interfaces).</summary>
@@ -56,6 +57,7 @@ public static class ServiceRegistration
         services.AddScoped<SmsService>();
         services.AddScoped<OtpService>();
         services.AddScoped<SetupService>();
+        services.AddScoped<OnlineRedemptionService>();
 
         // Loyalty tiers, categories and the Odoo / Shopify integrations
         services.AddScoped<LoyaltyEngine>();
