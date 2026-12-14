@@ -121,6 +121,29 @@ public class OnlineRedemptionService
         }
     }
 
+    /// <summary>
+    /// Called when a Shopify order is cancelled. If it was paid with a Maskhur code whose points were spent, they go back to the member.
+    /// Never throws.
+    /// </summary>
+    public async Task<string?> ReverseByOrderCodes(PosIntegration i, IEnumerable<string> codes, CancellationToken ct)
+    {
+        try
+        {
+            var list = codes.Select(c => (c ?? "").Trim().ToUpperInvariant()).Where(c => c.StartsWith("MSK")).Distinct().ToList();
+            if (list.Count == 0) return null;
+            var r = await _db.Redemptions.AsNoTracking().FirstOrDefaultAsync(x => x.PosIntegrationId == i.Id && x.DiscountCode != null
+                && list.Contains(x.DiscountCode) && x.Status == RedemptionStatus.Confirmed, ct);
+            if (r is null) return null;
+            var back = await _redemptions.ReverseConfirmedAsync(r.Id, i.BusinessId, "Order cancelled in Shopify, points returned", ct);
+            return back ? $"{r.Points} redeemed points returned." : null;
+        }
+        catch (Exception)
+        {
+            _db.ChangeTracker.Clear();
+            return null;
+        }
+    }
+
     private async Task<Guid> ResolveBranch(PosIntegration i, CancellationToken ct)
     {
         if (i.DefaultBranchId.HasValue && await _db.Branches.AsNoTracking().AnyAsync(b => b.Id == i.DefaultBranchId && b.BusinessId == i.BusinessId && b.IsActive, ct))

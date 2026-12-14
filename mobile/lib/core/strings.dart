@@ -11,7 +11,7 @@ const _ar = <String, String>{
   'I accept the terms and privacy policy': 'أوافق على الشروط وسياسة الخصوصية', 'Send me offers and news': 'أرسلوا لي العروض والأخبار', 'Join Maskhur': 'انضم إلى مسخور',
   'Available points': 'النقاط المتاحة', 'Pending': 'معلقة', 'Expiring': 'تنتهي قريباً', 'Offers': 'العروض', 'Businesses': 'الشركات', 'Branches': 'الفروع',
   'Show card': 'عرض البطاقة', 'Notifications': 'الإشعارات', 'Help and support': 'المساعدة والدعم', 'Confirm redemption': 'تأكيد الاستبدال', 'Confirm': 'تأكيد', 'Cancel': 'إلغاء', 'OK': 'حسناً',
-  'A cashier is asking to use your points': 'يطلب الكاشير استخدام نقاطك', 'Points': 'نقطة', 'Code refreshes in': 'يتجدد الرمز خلال', 'seconds': 'ثانية',
+  'A shop is asking to use your points': 'يطلب المتجر استخدام نقاطك', 'Points': 'نقطة', 'Code refreshes in': 'يتجدد الرمز خلال', 'seconds': 'ثانية',
   'Nothing here yet': 'لا توجد بيانات بعد', 'Try again': 'حاول مرة أخرى', 'Language': 'اللغة', 'Save': 'حفظ', 'Birthday': 'تاريخ الميلاد', 'Saved': 'تم الحفظ', 'Marketing messages': 'الرسائل التسويقية',
   'Sign out': 'تسجيل الخروج', 'Delete my account': 'حذف حسابي', 'Deletion request sent': 'تم إرسال طلب الحذف', 'New ticket': 'تذكرة جديدة', 'Subject': 'الموضوع', 'Message': 'الرسالة', 'Send': 'إرسال',
   'Call': 'اتصال', 'Map': 'الخريطة', 'Search': 'بحث', 'Valid until': 'ساري حتى', 'FAQ': 'الأسئلة الشائعة',
