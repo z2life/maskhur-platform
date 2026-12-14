@@ -816,10 +816,8 @@ public class ShopifyClient
             d = new
             {
                 title = $"Maskhur points {code}", code, startsAt = DateTime.UtcNow.AddMinutes(-1).ToString("o"), endsAt = expiresAt.ToString("o"),
-                // Newer Shopify API versions require this: who may use the code (all buyers; the code itself is single-use).
                 context = new { all = "ALL" },
                 usageLimit = 1, appliesOncePerCustomer = true,
-                // The code only works on a cart at least as big as the one the points were reserved for.
                 minimumRequirement = minimumSubtotal is > 0 ? new { subtotal = new { greaterThanOrEqualToSubtotal = minimumSubtotal.Value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) } } : null,
                 customerGets = new { value = new { discountAmount = new { amount = amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), appliesOnEachItem = false } }, items = new { all = true } }
             }
