@@ -141,7 +141,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'demo.dart';
 
 /// Default server. Can be changed inside the app (login screen -> server icon), so one release APK works on any network.
-const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://192.168.8.107:5001/api/v1');
+const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://maskhur-api-t1hd.onrender.com/api/v1');
 
 /// Turns "192.168.8.107:5001", "http://host:5001" or a full URL into ".../api/v1". Returns null if it is not a valid address.
 String? normalizeServer(String input) {
